@@ -120,6 +120,48 @@ INV001,1000.00,130.00
         finally:
             os.unlink(temp_path)
 
+    def test_read_csv_with_invalid_amount(self):
+        csv_content = """invoice_id,amount,tax_amount
+INV001,abc,130.00
+INV002,500.00,invalid
+"""
+        
+        with tempfile.NamedTemporaryFile(suffix=".csv", delete=False, mode="w", encoding="utf-8") as f:
+            f.write(csv_content)
+            temp_path = f.name
+        
+        try:
+            invoices = read_csv(temp_path)
+            
+            assert len(invoices) == 2
+            assert invoices[0].amount_parse_error is True
+            assert invoices[0].amount_raw == "abc"
+            assert invoices[0].tax_amount_parse_error is False
+            assert invoices[1].tax_amount_parse_error is True
+            assert invoices[1].tax_amount_raw == "invalid"
+        finally:
+            os.unlink(temp_path)
+
+    def test_read_csv_with_invalid_tax_rate(self):
+        csv_content = """invoice_id,amount,tax_amount,tax_rate,total_amount
+INV001,1000.00,130.00,xyz,bad
+"""
+        
+        with tempfile.NamedTemporaryFile(suffix=".csv", delete=False, mode="w", encoding="utf-8") as f:
+            f.write(csv_content)
+            temp_path = f.name
+        
+        try:
+            invoices = read_csv(temp_path)
+            
+            assert len(invoices) == 1
+            assert invoices[0].tax_rate_parse_error is True
+            assert invoices[0].tax_rate_raw == "xyz"
+            assert invoices[0].total_amount_parse_error is True
+            assert invoices[0].total_amount_raw == "bad"
+        finally:
+            os.unlink(temp_path)
+
 
 class TestReadJSON:
     def test_read_json_array(self):
@@ -273,5 +315,61 @@ class TestReadJSON:
             assert len(invoices) == 1
             assert invoices[0].invoice_id == "INV001"
             assert invoices[0].tax_amount == Decimal("130.00")
+        finally:
+            os.unlink(temp_path)
+
+    def test_read_json_with_invalid_amount(self):
+        json_data = [
+            {
+                "invoice_id": "INV001",
+                "amount": "abc",
+                "tax_amount": "130.00",
+            },
+            {
+                "invoice_id": "INV002",
+                "amount": "500.00",
+                "tax_amount": "invalid",
+            }
+        ]
+        
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8") as f:
+            json.dump(json_data, f)
+            temp_path = f.name
+        
+        try:
+            invoices = read_json(temp_path)
+            
+            assert len(invoices) == 2
+            assert invoices[0].amount_parse_error is True
+            assert invoices[0].amount_raw == "abc"
+            assert invoices[0].tax_amount_parse_error is False
+            assert invoices[1].tax_amount_parse_error is True
+            assert invoices[1].tax_amount_raw == "invalid"
+        finally:
+            os.unlink(temp_path)
+
+    def test_read_json_with_invalid_tax_rate_and_total(self):
+        json_data = [
+            {
+                "invoice_id": "INV001",
+                "amount": "1000.00",
+                "tax_amount": "130.00",
+                "tax_rate": "xyz",
+                "total_amount": "bad",
+            }
+        ]
+        
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False, mode="w", encoding="utf-8") as f:
+            json.dump(json_data, f)
+            temp_path = f.name
+        
+        try:
+            invoices = read_json(temp_path)
+            
+            assert len(invoices) == 1
+            assert invoices[0].tax_rate_parse_error is True
+            assert invoices[0].tax_rate_raw == "xyz"
+            assert invoices[0].total_amount_parse_error is True
+            assert invoices[0].total_amount_raw == "bad"
         finally:
             os.unlink(temp_path)

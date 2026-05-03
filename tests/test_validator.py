@@ -55,12 +55,82 @@ class TestInvoice:
         assert invoice.total_amount == Decimal("2180.00")
 
     def test_parse_decimal_edge_cases(self):
-        assert Invoice._parse_decimal(None) == Decimal("0")
-        assert Invoice._parse_decimal("") == Decimal("0")
-        assert Invoice._parse_decimal("   ") == Decimal("0")
-        assert Invoice._parse_decimal(123) == Decimal("123")
-        assert Invoice._parse_decimal(123.45) == Decimal("123.45")
-        assert Invoice._parse_decimal("1,234.56") == Decimal("1234.56")
+        assert Invoice._parse_decimal(None) == (Decimal("0"), False)
+        assert Invoice._parse_decimal("") == (Decimal("0"), False)
+        assert Invoice._parse_decimal("   ") == (Decimal("0"), False)
+        assert Invoice._parse_decimal(123) == (Decimal("123"), False)
+        assert Invoice._parse_decimal(123.45) == (Decimal("123.45"), False)
+        assert Invoice._parse_decimal("1,234.56") == (Decimal("1234.56"), False)
+
+    def test_parse_decimal_invalid_strings(self):
+        assert Invoice._parse_decimal("abc") == (Decimal("0"), True)
+        assert Invoice._parse_decimal("invalid") == (Decimal("0"), True)
+        assert Invoice._parse_decimal("100.00.00") == (Decimal("0"), True)
+        assert Invoice._parse_decimal("--100") == (Decimal("0"), True)
+        assert Invoice._parse_decimal("1,000.00.00") == (Decimal("0"), True)
+
+    def test_from_dict_with_invalid_amount(self):
+        data = {
+            "invoice_id": "INV001",
+            "amount": "abc",
+            "tax_amount": "130.00",
+        }
+        invoice = Invoice.from_dict(data, row_index=2)
+        
+        assert invoice.amount_parse_error is True
+        assert invoice.amount_raw == "abc"
+        assert invoice.tax_amount_parse_error is False
+
+    def test_from_dict_with_invalid_tax_amount(self):
+        data = {
+            "invoice_id": "INV001",
+            "amount": "1000.00",
+            "tax_amount": "invalid",
+        }
+        invoice = Invoice.from_dict(data, row_index=2)
+        
+        assert invoice.tax_amount_parse_error is True
+        assert invoice.tax_amount_raw == "invalid"
+        assert invoice.amount_parse_error is False
+
+    def test_from_dict_with_invalid_tax_rate(self):
+        data = {
+            "invoice_id": "INV001",
+            "amount": "1000.00",
+            "tax_amount": "130.00",
+            "tax_rate": "xyz",
+        }
+        invoice = Invoice.from_dict(data, row_index=2)
+        
+        assert invoice.tax_rate_parse_error is True
+        assert invoice.tax_rate_raw == "xyz"
+
+    def test_from_dict_with_invalid_total_amount(self):
+        data = {
+            "invoice_id": "INV001",
+            "amount": "1000.00",
+            "tax_amount": "130.00",
+            "total_amount": "invalid",
+        }
+        invoice = Invoice.from_dict(data, row_index=2)
+        
+        assert invoice.total_amount_parse_error is True
+        assert invoice.total_amount_raw == "invalid"
+
+    def test_from_dict_with_multiple_parse_errors(self):
+        data = {
+            "invoice_id": "INV001",
+            "amount": "abc",
+            "tax_amount": "invalid",
+            "tax_rate": "xyz",
+            "total_amount": "bad",
+        }
+        invoice = Invoice.from_dict(data, row_index=2)
+        
+        assert invoice.amount_parse_error is True
+        assert invoice.tax_amount_parse_error is True
+        assert invoice.tax_rate_parse_error is True
+        assert invoice.total_amount_parse_error is True
 
 
 class TestInvoiceValidator:
@@ -209,6 +279,109 @@ class TestInvoiceValidator:
         assert len(errors) == 2
         assert all(e.error_type == ErrorType.NEGATIVE_AMOUNT for e in errors)
         assert any(e.invoice_id == "INV002" for e in errors)
+
+    def test_validate_invalid_amount_format(self):
+        invoice = Invoice.from_dict({
+            "invoice_id": "INV001",
+            "amount": "abc",
+            "tax_amount": "130.00",
+        }, row_index=2)
+        
+        errors = self.validator.validate([invoice])
+        assert len(errors) == 1
+        assert errors[0].error_type == ErrorType.INVALID_AMOUNT
+        assert "abc" in errors[0].message
+        assert errors[0].row_index == 2
+        assert errors[0].invoice_id == "INV001"
+
+    def test_validate_invalid_tax_amount_format(self):
+        invoice = Invoice.from_dict({
+            "invoice_id": "INV001",
+            "amount": "1000.00",
+            "tax_amount": "invalid",
+        }, row_index=2)
+        
+        errors = self.validator.validate([invoice])
+        assert len(errors) == 1
+        assert errors[0].error_type == ErrorType.INVALID_TAX_AMOUNT
+        assert "invalid" in errors[0].message
+
+    def test_validate_invalid_tax_rate_format(self):
+        invoice = Invoice.from_dict({
+            "invoice_id": "INV001",
+            "amount": "1000.00",
+            "tax_amount": "130.00",
+            "tax_rate": "xyz",
+        }, row_index=2)
+        
+        errors = self.validator.validate([invoice])
+        assert len(errors) == 1
+        assert errors[0].error_type == ErrorType.INVALID_TAX_RATE
+        assert "xyz" in errors[0].message
+
+    def test_validate_invalid_total_amount_format(self):
+        invoice = Invoice.from_dict({
+            "invoice_id": "INV001",
+            "amount": "1000.00",
+            "tax_amount": "130.00",
+            "total_amount": "bad",
+        }, row_index=2)
+        
+        errors = self.validator.validate([invoice])
+        assert len(errors) == 1
+        assert errors[0].error_type == ErrorType.TAX_MISMATCH
+        assert "bad" in errors[0].message
+
+    def test_validate_multiple_parse_errors(self):
+        invoice = Invoice.from_dict({
+            "invoice_id": "INV001",
+            "amount": "abc",
+            "tax_amount": "invalid",
+            "tax_rate": "xyz",
+            "total_amount": "bad",
+        }, row_index=5)
+        
+        errors = self.validator.validate([invoice])
+        assert len(errors) == 4
+        
+        error_types = [e.error_type for e in errors]
+        assert ErrorType.INVALID_AMOUNT in error_types
+        assert ErrorType.INVALID_TAX_AMOUNT in error_types
+        assert ErrorType.INVALID_TAX_RATE in error_types
+        assert ErrorType.TAX_MISMATCH in error_types
+
+    def test_validate_parse_errors_in_report(self):
+        invoice1 = Invoice.from_dict({
+            "invoice_id": "INV001",
+            "amount": "abc",
+            "tax_amount": "130.00",
+        }, row_index=2)
+        
+        invoice2 = Invoice.from_dict({
+            "invoice_id": "INV002",
+            "amount": "500.00",
+            "tax_amount": "invalid",
+        }, row_index=3)
+        
+        invoice3 = Invoice.from_dict({
+            "invoice_id": "INV003",
+            "amount": "2000.00",
+            "tax_amount": "180.00",
+            "tax_rate": "0.09",
+        }, row_index=4)
+        
+        errors = self.validator.validate([invoice1, invoice2, invoice3])
+        assert len(errors) == 2
+        
+        report = generate_error_report(errors)
+        
+        assert "发现 2 个错误" in report
+        assert "invalid_amount" in report
+        assert "invalid_tax_amount" in report
+        assert "INV001" in report
+        assert "INV002" in report
+        assert "abc" in report
+        assert "invalid" in report
 
 
 class TestErrorReporting:
